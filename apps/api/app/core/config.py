@@ -51,9 +51,14 @@ class Settings(BaseSettings):
     # Finnhub's free tier no longer serves daily candles. When this key is set,
     # daily OHLCV comes from Twelve Data instead; quotes still come from Finnhub.
     twelvedata_api_key: SecretStr = SecretStr("")
+    # Bars provider selection: "auto" -> Twelve Data when its key is set,
+    # otherwise Yahoo Finance (free, no key). "twelvedata" / "yahoo" force one.
+    bars_provider: Literal["auto", "twelvedata", "yahoo"] = "auto"
     # Kept under each provider's published free-tier limits (60/min and 8/min).
     finnhub_calls_per_minute: int = 55
     twelvedata_calls_per_minute: int = 7
+    # Yahoo has no published key/limit; stay polite on the public endpoint.
+    yahoo_calls_per_minute: int = 30
     provider_timeout_seconds: float = 8.0
 
     quote_ingest_interval_seconds: int = 60
@@ -71,6 +76,12 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-4.1-mini"
     llm_calls_per_minute: int = 50
     llm_timeout_seconds: float = 30.0
+    # Optional free-tier LLM keys (config only for now - no clients wired yet):
+    # Groq offers a generous free tier (https://console.groq.com) and Google
+    # Gemini offers a free tier via AI Studio (https://aistudio.google.com).
+    # Setting these does not change llm_provider behaviour today.
+    groq_api_key: SecretStr = SecretStr("")
+    gemini_api_key: SecretStr = SecretStr("")
 
     # --- News feed (Phase 3) ---
     # auto -> Finnhub company news when FINNHUB_API_KEY is set, else simulated.

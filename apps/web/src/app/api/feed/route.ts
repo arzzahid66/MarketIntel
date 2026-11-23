@@ -28,6 +28,8 @@ export async function GET(request: Request) {
   try {
     const feed = await apiFetch<Feed>(`/feed${suffix ? `?${suffix}` : ""}`, {
       ...(token ? { accessToken: token } : {}),
+      // Do not let a cold/slow API hang the filter click indefinitely.
+      signal: AbortSignal.timeout(10000),
     });
     return NextResponse.json(feed, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

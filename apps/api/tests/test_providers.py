@@ -28,6 +28,7 @@ from app.providers.finnhub import BASE_URL as FINNHUB_URL
 from app.providers.finnhub import FinnhubProvider
 from app.providers.twelvedata import BASE_URL as TWELVEDATA_URL
 from app.providers.twelvedata import TwelveDataProvider
+from app.providers.yahoo import YahooFinanceProvider
 from app.services.rate_limit import TokenBucket
 from tests.market_helpers import FRIDAY, MONDAY_NOON_ET, SATURDAY_NOON_ET
 
@@ -281,8 +282,14 @@ def test_auto_without_a_key_is_simulated() -> None:
 
 
 def test_auto_with_a_finnhub_key_is_real() -> None:
+    # Updated: with only a Finnhub key, bars now route to Yahoo (free, no key)
+    # instead of returning a bare FinnhubProvider whose candle endpoint 403s.
+    # Quotes still come from Finnhub; the combined provider is not simulated.
     provider = build_provider(settings_with(market_data_provider="auto", finnhub_api_key="k"))
-    assert isinstance(provider, FinnhubProvider)
+    assert isinstance(provider, RoutedProvider)
+    assert isinstance(provider.quotes, FinnhubProvider)
+    assert provider.name == "finnhub+yahoo"
+    assert isinstance(provider.bars, YahooFinanceProvider)
     assert not provider.is_simulated
 
 

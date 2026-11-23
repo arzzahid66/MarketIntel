@@ -1,7 +1,8 @@
 /**
  * The chatrooms page.
  *
- * Reading is free, so the only gate here is being signed in. Posting is gated
+ * Reading is free on every plan once signed in - signed-out visitors cannot
+ * read the rooms, so the gate here is being signed in. Posting is gated
  * per-plan by the API, and `can_post` on the history payload is what decides
  * whether the composer or an upgrade prompt is shown.
  */
@@ -31,7 +32,7 @@ export default async function ChatPage({
       <Panel title="Chatrooms">
         <EmptyState
           title="Sign in to join the conversation"
-          description="Reading the rooms is free on every plan. Posting is included from Plus."
+          description="Create a free account to read the rooms — reading is free on every plan once you are signed in. Posting is included from Plus."
           action={
             <Link href="/login" className="text-small">
               Log in or create an account

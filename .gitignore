@@ -29,6 +29,9 @@ next-env.d.ts
 # Nothing needs it to deploy: Vercel and Netlify take their variables from the
 # dashboard, so this file is documentation only.
 .env.local.example
+# Exception: the current apps/web template contains placeholders only
+# (NEXT_PUBLIC_API_URL=http://localhost:8000) - verified, no secrets.
+!apps/web/.env.local.example
 
 # build / misc
 dist/

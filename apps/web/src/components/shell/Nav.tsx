@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { LogoutButton } from "@/components/shell/LogoutButton";
+import { NavMobileMenu } from "@/components/shell/NavMobileMenu";
 import { ThemeToggle } from "@/components/shell/ThemeToggle";
 import type { ThemePreference } from "@/lib/theme";
 import type { Session } from "@/lib/types";
@@ -21,7 +22,7 @@ export function Nav({
   theme: ThemePreference;
 }) {
   return (
-    <header className="border-b border-line bg-surface">
+    <header className="relative border-b border-line bg-surface">
       <nav
         aria-label="Main"
         className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-4 sm:px-6"
@@ -41,6 +42,7 @@ export function Nav({
         </ul>
 
         <div className="ml-auto flex items-center gap-3">
+          <NavMobileMenu links={LINKS} isLoggedIn={Boolean(session)} />
           <ThemeToggle current={theme} />
           {session ? (
             <>

@@ -111,7 +111,21 @@ export function TickerTable({ rows, loading = false }: { rows: MarketRow[]; load
                     {formatPercent(row.change_percent)}
                   </td>
                   <td className="px-4">
-                    <Sparkline points={row.sparkline} />
+                    {/* 7d stays populated whenever bars exist: sparkline plus
+                        the numeric 7-session change, so the column is never
+                        a blank-looking cell when data is present. */}
+                    <span className="flex items-center gap-2">
+                      <Sparkline points={row.sparkline} />
+                      {row.sparkline.length >= 2 && (
+                        <span className="font-mono text-small text-muted">
+                          {(() => {
+                            const first = row.sparkline[0] ?? 0;
+                            const last = row.sparkline.at(-1) ?? 0;
+                            return first ? formatPercent(((last - first) / first) * 100) : "—";
+                          })()}
+                        </span>
+                      )}
+                    </span>
                   </td>
                   <td className="px-4">
                     <SignalCell signal={row.signal} symbol={row.symbol} />

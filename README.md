@@ -1,29 +1,51 @@
 # Market Intelligence Platform
 
+[![Next.js](https://img.shields.io/badge/Next.js-16-black)](https://nextjs.org)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688)](https://fastapi.tiangolo.com)
+[![Live demo](https://img.shields.io/badge/Live%20demo-Vercel-black)](https://marketintel-web-xi.vercel.app/)
+
+**Live demo: https://marketintel-web-xi.vercel.app/**
+
 Subscription market-intelligence web app: a free Big 7 dashboard with directional
 signals, a categorised news and social feed, paywalled extended markets, and an AI
 analyst with community chatrooms.
 
 **Stack:** Next.js 16 · FastAPI · Postgres (Neon) · Redis (Upstash) · Stripe · LLM (RAG)
 
-**Status: Phases 1-5 built** (Phase 5 partially: extended markets and theming are
-done; Stripe and the legal pages are not). Live Big 7 dashboard with
-prices, sparklines and explainable signals, pushed over server-sent events. Without a
-`FINNHUB_API_KEY` it runs on clearly labelled simulated data. The news feed below the
-dashboard is live: deduplicated headlines, categorised, with per-ticker sentiment that
-feeds the signal. The AI analyst answers questions from that feed with a citation on
-every claim, and the community chatrooms are open with an automatic spam screen and
-moderation tooling. Extended markets adds a sector heatmap across 48 companies - our own
-treemap, not an embed - and an earnings calendar, both partially available on Free and in
-full on Plus and Pro. The whole app ships in light, dark and auto themes.
+## Features
 
-**Running on real Finnhub prices.** Quotes and company profiles are live. Signals and
-sparklines need daily price history, which Finnhub's free tier does not serve
-(`/stock/candle` returns 403), so they stay blank until `TWELVEDATA_API_KEY` is set - the
-dashboard shows "No signal yet" rather than a score computed from nothing.
+- **Live Big 7 dashboard** — real prices, sparklines and explainable, deterministic signals (no LLM decides “bullish”), pushed over server-sent events.
+- **Signals that work on free data** — Finnhub free quotes + Yahoo Finance free daily bars (no key) light up signals; Twelve Data is an optional preferred bars source.
+- **News & social feed** — deduplicated headlines, categorised, with per-ticker sentiment that feeds the signal.
+- **AI analyst** — answers from the feed with a citation on every claim.
+- **Community chatrooms** — with an automatic spam screen and moderation tooling.
+- **Extended markets** — sector heatmap across 48 companies (our own treemap) and an earnings calendar; partial on Free, full on Plus and Pro.
+- **Themes, legal & consent** — light / dark / auto themes, full Terms & Privacy pages, and cookie consent.
+- **Plans as data** — every access decision reads `plans` + `plan_features`; there is no `if plan == "pro"` in the codebase.
+
+## Free stack
+
+| Layer | Free platform |
+|---|---|
+| Web + API hosting | Vercel |
+| Database | Neon (free Postgres) |
+| Cache / rate limits | Upstash (free Redis) |
+| Quotes, profiles, news | Finnhub free tier |
+| Daily bars (signals) | Yahoo Finance (free, no key) — Twelve Data free tier optional |
+| CI + scheduled ingest | GitHub Actions |
+| Optional LLM free tiers | Groq, Google Gemini (config-ready) |
+
+**Status: Phases 1–5 built** (Phase 5 partially: extended markets, theming, legal
+pages and cookie consent are done; live Stripe checkout still needs real Stripe
+keys — paid-plan CTAs route to signup). Without a `FINNHUB_API_KEY` the app runs
+on clearly labelled simulated data. With only `FINNHUB_API_KEY`, quotes are live
+and Yahoo supplies the daily history Finnhub's free tier refuses (`/stock/candle`
+returns 403), so signals and sparklines work — the dashboard only shows
+“No signal yet” when fewer than 65 daily bars exist for a ticker.
 
 Engineering conventions, architecture rules and phase status live in
-[CLAUDE.md](CLAUDE.md). Read that before changing code.
+[CLAUDE.md](CLAUDE.md). Read that before changing code. Copy `.env.example` to
+`.env` to get started — it lists every free key and where to get it.
 
 ---
 
@@ -58,8 +80,9 @@ npm install            # from the repo root - apps/web is an npm workspace
 npm run dev:web        # http://localhost:3000
 ```
 
-For real prices, add `FINNHUB_API_KEY` (quotes) and `TWELVEDATA_API_KEY` (daily bars) to
-`.env`. Both have free tiers.
+For real prices and signals, add only `FINNHUB_API_KEY` (free, quotes) to `.env` —
+daily bars then come free from Yahoo Finance with no key. `TWELVEDATA_API_KEY`
+(free tier) is optional and, when set, becomes the preferred bars source.
 
 On Linux/macOS use `.venv/bin/python` instead of `./.venv/Scripts/python.exe`.
 
@@ -104,7 +127,7 @@ anywhere in the codebase. Changing a price or a limit is a database row, not a d
 | Chatrooms | Read-only | Read + post | Read + post |
 | Data refresh interval | 5 min | 60 sec | 15 sec |
 
-Prices are placeholders until the matrix is signed off with the client.
+Plan prices and limits come from the database plan catalogue shown live on /pricing.
 
 ## Licence
 

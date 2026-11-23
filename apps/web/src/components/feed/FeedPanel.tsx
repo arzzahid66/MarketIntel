@@ -100,28 +100,51 @@ export function FeedPanel({ initial }: { initial: Feed }) {
   const [filtered, setFiltered] = useState<Feed | null>(null);
   const [active, setActive] = useState(ALL);
   const [loading, setLoading] = useState(false);
+  const [filterError, setFilterError] = useState<string | null>(null);
   const feed = filtered ?? initial;
 
-  const select = useCallback(async (key: string) => {
-    setActive(key);
-    if (key === ALL) {
-      setFiltered(null);
-      return;
-    }
-    setLoading(true);
-    try {
-      const response = await fetch(`/api/feed?category=${encodeURIComponent(key)}`, {
-        cache: "no-store",
-      });
-      if (response.ok) setFiltered((await response.json()) as Feed);
-    } catch {
-      // Keep whatever is on screen; the reader can pick another filter.
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const select = useCallback(
+    async (key: string) => {
+      setActive(key);
+      setFilterError(null);
+      if (key === ALL) {
+        setFiltered(null);
+        return;
+      }
+      setLoading(true);
+      try {
+        // A hung API must not leave the filter looking dead (the live-audit
+        // failure): abort after 8s and fall back to filtering what we have.
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        let response: Response;
+        try {
+          response = await fetch(`/api/feed?category=${encodeURIComponent(key)}&limit=25`, {
+            cache: "no-store",
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+        if (!response.ok) throw new Error(`feed ${response.status}`);
+        setFiltered((await response.json()) as Feed);
+      } catch {
+        // Client-side fallback: filter the server-rendered items by category
+        // key so the button always has a visible, correct effect, and say
+        // plainly that the live filter could not be reached.
+        const items = initial.items.filter((item) => item.category?.key === key);
+        setFiltered({ ...initial, items });
+        setFilterError("Live filtering was unavailable, so this is filtered from the headlines already on the page.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [initial],
+  );
 
-  const tabs = [{ key: ALL, label: "All" }, ...feed.categories];
+  // Tabs come from the *initial* (unfiltered) feed, never from a filtered
+  // response - otherwise the tab list itself can change under the reader.
+  const tabs = [{ key: ALL, label: "All" }, ...initial.categories];
 
   return (
     <section className="border border-line bg-surface rounded-[var(--radius-ui)]">
@@ -134,9 +157,10 @@ export function FeedPanel({ initial }: { initial: Feed }) {
               type="button"
               onClick={() => select(tab.key)}
               aria-pressed={active === tab.key}
-              className={`h-7 rounded-[var(--radius-ui)] border px-2 text-small transition-colors ${
+              disabled={loading}
+              className={`h-7 rounded-[var(--radius-ui)] border px-2 text-small transition-colors disabled:opacity-60 ${
                 active === tab.key
-                  ? "border-line bg-bg font-medium text-ink"
+                  ? "border-action bg-action font-medium text-white"
                   : "border-transparent text-muted hover:text-ink"
               }`}
             >
@@ -146,10 +170,19 @@ export function FeedPanel({ initial }: { initial: Feed }) {
         </nav>
       </header>
 
+      {(loading || filterError) && (
+        <p aria-live="polite" className="border-b border-line px-4 py-2 text-small text-muted">
+          {loading
+            ? `Loading ${tabs.find((tab) => tab.key === active)?.label ?? "category"}…`
+            : filterError}
+        </p>
+      )}
       <div className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
         {feed.items.length === 0 ? (
           <p className="px-4 py-8 text-center text-small text-muted">
-            Nothing here yet. Headlines appear as they are published and scored.
+            {active === ALL
+              ? "Nothing here yet. Headlines appear as they are published and scored."
+              : "No headlines in this category yet. Try another category or All."}
           </p>
         ) : (
           feed.items.map((item) => <Row key={item.id} item={item} />)

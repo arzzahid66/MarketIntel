@@ -6,8 +6,12 @@ One function decides where market data comes from, from configuration alone:
     MARKET_DATA_PROVIDER=finnhub  -> Finnhub (boot fails without FINNHUB_API_KEY)
     MARKET_DATA_PROVIDER=auto     -> Finnhub if FINNHUB_API_KEY is set, else simulated
 
-With Finnhub, daily bars come from Twelve Data when TWELVEDATA_API_KEY is set,
-because Finnhub's free tier does not include daily candles.
+With Finnhub, daily bars need a separate source because Finnhub's free tier
+does not include daily candles (403 on /stock/candle):
+  - Twelve Data when TWELVEDATA_API_KEY is set (preferred, contracted free tier), or
+  - Yahoo Finance otherwise (free, no API key) - so Finnhub quotes + Yahoo bars
+    light up sparklines and signals with only FINNHUB_API_KEY set.
+Set BARS_PROVIDER=twelvedata|yahoo to force one bars source.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ from app.providers.base import (
 from app.providers.fake import FakeProvider
 from app.providers.finnhub import FinnhubProvider
 from app.providers.twelvedata import TwelveDataProvider
+from app.providers.yahoo import YahooFinanceProvider
 from app.services.rate_limit import TokenBucket
 
 
@@ -77,8 +82,21 @@ def build_provider(config: Settings) -> MarketDataProvider:
         TokenBucket("finnhub", config.finnhub_calls_per_minute, client=client),
         timeout=config.provider_timeout_seconds,
     )
+    bars_choice = getattr(config, "bars_provider", "auto")
+    if bars_choice == "yahoo" or (bars_choice == "auto" and not twelvedata_key):
+        yahoo = YahooFinanceProvider(
+            TokenBucket("yahoo", config.yahoo_calls_per_minute, client=client),
+            timeout=config.provider_timeout_seconds,
+        )
+        return RoutedProvider(quotes=finnhub, bars=yahoo)
     if not twelvedata_key:
-        return finnhub
+        # BARS_PROVIDER=twelvedata forced but no key: fall back to Yahoo so
+        # signals still work instead of silently returning a bars-less provider.
+        yahoo = YahooFinanceProvider(
+            TokenBucket("yahoo", config.yahoo_calls_per_minute, client=client),
+            timeout=config.provider_timeout_seconds,
+        )
+        return RoutedProvider(quotes=finnhub, bars=yahoo)
     twelvedata = TwelveDataProvider(
         twelvedata_key,
         TokenBucket("twelvedata", config.twelvedata_calls_per_minute, capacity=1, client=client),

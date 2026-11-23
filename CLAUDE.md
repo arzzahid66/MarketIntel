@@ -160,16 +160,19 @@ DATABASE_URL=postgresql+psycopg://mip:mip@localhost:5433/mip ../../.venv/Scripts
 ```
 
 **Without a Finnhub key** the app runs on the built-in simulator and every page says
-"Simulated data". Add `FINNHUB_API_KEY` (quotes) and `TWELVEDATA_API_KEY` (daily bars) to
-`.env` for real prices. `uvicorn --reload` has been seen to hang mid-reload on Windows;
+"Simulated data". Add `FINNHUB_API_KEY` (quotes) to `.env` for real prices and signals — daily bars
+come free from Yahoo Finance when no Twelve Data key is set. Add `TWELVEDATA_API_KEY`
+to prefer Twelve Data for bars. `uvicorn --reload` has been seen to hang mid-reload on Windows;
 restart the API by hand if a new route returns 404.
 
-**Two keys, not one.** `FINNHUB_API_KEY` alone buys live prices but no signals. Verified
+**One key is enough now.** `FINNHUB_API_KEY` alone buys live prices *and* signals:
+daily bars fall back to Yahoo Finance (free, no key) when `TWELVEDATA_API_KEY` is unset.
+Previously `FINNHUB_API_KEY` alone bought live prices but no signals. Verified
 against a live free-tier key on 2026-09-28: `/quote`, `/stock/profile2` and
 `/company-news` return 200, `/stock/candle` returns **403** - so there is no daily
 history, and `compute_signals` correctly skips every ticker for insufficient history
 (`MIN_HISTORY = 65`). The dashboard then shows real prices and "No signal yet". Add
-`TWELVEDATA_API_KEY` to light up sparklines and signals.
+`TWELVEDATA_API_KEY` to prefer Twelve Data for sparklines and signals — otherwise Yahoo Finance lights them up for free.
 
 **Never point a real quote key at simulated history.** The two are stored side by side and
 the signal mixes them: a real $341 AAPL scored against the simulator's $186 history clamps
@@ -185,9 +188,9 @@ delete from latest_quotes   where source = 'simulated';
 
 ### Settings
 
-`.env` lives at the repo root and is git-ignored. There is deliberately no
-committed template: it drifted from `config.py`, which is the real source of
-truth - every key below is a field in `app/core/config.py`, upper-cased.
+`.env` lives at the repo root and is git-ignored. A committed `.env.example`
+template now lists every key and where to get its free tier; `config.py` remains
+the real source of truth - every key below is a field in `app/core/config.py`, upper-cased.
 
 Only these have no usable default:
 
@@ -196,7 +199,7 @@ Only these have no usable default:
 | `DATABASE_URL` | Defaults to local Docker. Set it for Neon. |
 | `JWT_SECRET` | Production refuses to boot on the dev default. |
 | `FINNHUB_API_KEY` | Live quotes, profiles, company news and the earnings calendar. Without it, everything is simulated. |
-| `TWELVEDATA_API_KEY` | Daily bars, so sparklines and signals. Finnhub's free tier 403s on candles. |
+| `TWELVEDATA_API_KEY` | Optional. Preferred daily-bars source; without it Yahoo Finance (free, no key) supplies bars so sparklines and signals still work. Finnhub's free tier 403s on candles. |
 | `OPENAI_API_KEY` | News scoring, article embeddings, the AI analyst and the chat spam screen. Without it, the deterministic stubs run. |
 
 The rest have working defaults and are worth knowing: `REDIS_URL`,
@@ -468,7 +471,7 @@ The plan is blunt that this is what kills projects like this.
 | Data | Source | Cost | Risk |
 |---|---|---|---|
 | Quotes / OHLCV | Finnhub or Twelve Data free tier → Polygon Starter | $0 → ~$30/mo | Free tiers are **delayed**, not real-time |
-| Daily bars (for the signal) | **Twelve Data** free tier | $0 | Finnhub's free tier no longer serves daily candles (403) |
+| Daily bars (for the signal) | **Yahoo Finance** free (no key), Twelve Data free tier preferred when keyed | $0 | Finnhub's free tier no longer serves daily candles (403); Yahoo is an unofficial endpoint, so callers degrade on failure |
 | Company news | Finnhub company-news + publisher RSS | $0 | Rate limits; some feeds headline-only |
 | Earnings calendar | Finnhub `/calendar/earnings` | $0 | Caps at 1,500 rows and truncates the near end - must be chunked |
 | Economic (macro) calendar | **None yet.** Finnhub 403s; needs FMP / Trading Economics / an embed | $0 → ~$20/mo | Widget needs attribution; it is an iframe |
@@ -560,7 +563,7 @@ contributions. Band thresholds exist in `band_for_score()` (Python) and `bandFor
 
 Delivered:
 
-- `MarketDataProvider` with Finnhub (quotes, profiles), Twelve Data (daily bars) and a
+- `MarketDataProvider` with Finnhub (quotes, profiles), Yahoo Finance / Twelve Data (daily bars) and a
   deterministic simulator; config-driven registry.
 - Migration `0002_market_data`: `price_bars`, `latest_quotes`, `signal_snapshots`,
   `tickers.market_cap`.
