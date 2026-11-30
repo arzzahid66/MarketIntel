@@ -124,18 +124,25 @@ def _row(
         # The last completed session's close: the daily bar is authoritative, a
         # quote taken after that session's close is the same number.
         target = status.last_completed_session
+        # Falling back to the last completed session is normal when the market
+        # is shut, and a failure when it is open: an open session with no quote
+        # of its own means we are serving yesterday's number as today's. That
+        # must read stale, and not only for honesty - `needs_revalidation` is
+        # driven by these flags, so marking it fresh stops the background
+        # refresh from ever running and the data never recovers on its own.
+        fallback_is_stale = status.is_open
         bar = bars_by_date.get(target)
         if bar is not None:
             earlier = [b for b in bars if b.session_date < target]
             price, as_of, fetched_at, source = bar.close, target, bar.fetched_at, bar.source
             previous = earlier[-1].close if earlier else None
             change, change_percent = _change(price, previous)
-            stale = False
+            stale = fallback_is_stale
         elif quote and quote_session == target:
             price, previous = quote["price"], quote.get("previous_close")
             change, change_percent = _change(price, previous)
             as_of, fetched_at, source = target, quote_fetched, quote["source"]
-            stale = False
+            stale = fallback_is_stale
         elif quote or bars:
             # Something older than the last session. Show it, flag it.
             use_quote = quote is not None and (

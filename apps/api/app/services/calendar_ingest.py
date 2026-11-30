@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -28,6 +28,11 @@ from app.models.ticker import Ticker
 from app.sources.calendar_base import EarningsCalendarSource, RawEarnings, SourceError
 
 log = get_logger("services.calendar_ingest")
+
+#: Events per INSERT. Large enough that a full market fetch is a handful of
+#: round trips, small enough to stay well inside Postgres' parameter limit
+#: (12 columns x 500 = 6,000 parameters, against a ceiling of 65,535).
+UPSERT_CHUNK = 500
 
 
 @dataclass
@@ -75,13 +80,12 @@ def ingest_earnings(
         .all()
     )
 
+    rows = [_row(event, ticker_ids.get(event.symbol), source.name, now) for event in events]
+    followed = sum(1 for row in rows if row["ticker_id"] is not None)
+
     written = 0
-    followed = 0
-    for event in events:
-        ticker_id = ticker_ids.get(event.symbol)
-        if ticker_id is not None:
-            followed += 1
-        written += _upsert(db, event, ticker_id, source.name, now)
+    for start in range(0, len(rows), UPSERT_CHUNK):
+        written += _upsert_many(db, rows[start : start + UPSERT_CHUNK])
 
     db.commit()
     return CalendarIngestResult(
@@ -89,19 +93,14 @@ def ingest_earnings(
     )
 
 
-def _upsert(
-    db: Session,
+def _row(
     event: RawEarnings,
     ticker_id: object | None,
     source_name: str,
     now: datetime,
-) -> int:
-    """Insert or update one event. Returns 1 always - the row is current either way.
-
-    `ON CONFLICT DO UPDATE`, not `DO NOTHING`: the whole reason to re-fetch a
-    date we already hold is that the estimate moved or the actual landed.
-    """
-    values = {
+) -> dict:
+    """One event as a parameter dict for the bulk upsert."""
+    return {
         "symbol": event.symbol,
         "ticker_id": ticker_id,
         "session_date": event.session_date,
@@ -115,13 +114,30 @@ def _upsert(
         "source": source_name,
         "fetched_at": now,
     }
+
+
+def _upsert_many(db: Session, rows: list[dict]) -> int:
+    """Insert or update a chunk of events in one statement.
+
+    **One round trip per chunk, not per row.** The provider returns the whole
+    market - over 4,600 events for a single window - and a statement per row is
+    fine against a Postgres on localhost and ruinous against a managed one:
+    at ~150 ms of network latency that is eleven minutes of waiting, and the
+    first production run of this job did exactly that before timing out.
+
+    `ON CONFLICT DO UPDATE`, not `DO NOTHING`: the whole reason to re-fetch a
+    date already held is that the estimate moved or the actual landed.
+    """
+    if not rows:
+        return 0
+
     statement = (
         insert(EarningsEvent)
-        .values(**values)
+        .values(rows)
         .on_conflict_do_update(
             constraint="uq_earnings_symbol_date",
             set_={
-                key: values[key]
+                key: text(f"excluded.{key}")
                 for key in (
                     "ticker_id",
                     "timing",
@@ -138,4 +154,4 @@ def _upsert(
         )
     )
     db.execute(statement)
-    return 1
+    return len(rows)

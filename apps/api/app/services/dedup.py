@@ -48,15 +48,42 @@ TRACKING_PARAMS = {
 
 #: Titles differing in at most this many of 64 bits are the same story.
 #:
-#: Measured, not guessed. Over the corpus in `test_dedup.py` - real syndication
-#: pairs seen in the Finnhub feed against genuinely different stories about the
-#: same company - duplicates fall at 0-9 bits and distinct stories at 19-33,
-#: with nothing in between. 12 sits in that gap with margin either side.
+#: **Re-measured against live data on 2026-11-23 and tightened from 12 to 9.**
 #:
-#: Widen it only with evidence: a false merge hides a real article, which is
-#: worse than showing a near-duplicate twice. `test_the_threshold_separates_the
-#: _measured_corpus` fails if a change breaks the separation.
-NEAR_DUPLICATE_BITS = 12
+#: The original figure came from the curated corpus in `test_dedup.py`, where
+#: duplicates fell at 0-9 bits and distinct stories at 19-33 "with nothing in
+#: between", so 12 looked like the middle of a gap. On 900 real titles from the
+#: production feed that gap does not exist: pair counts run continuously from 13
+#: bits upward (21, 26, 50, 105, 203, 339 ...), and **every pair at 10, 11 and
+#: 12 bits was a false merge**:
+#:
+#:     10 bits  "Why Did Tesla Stock Fall On Friday?"
+#:           vs "Why Did Nvidia Stock Fall 39%?"
+#:     11 bits  "CME vs. Robinhood Markets: Which Financial Stock Is Better?"
+#:           vs "Robinhood Markets vs. Nu: Which Financial Stock Is Better?"
+#:     12 bits  "It's Thanksgiving week after an ugly stock market slump"
+#:           vs "Nasdaq 100 Tumbles Over 3% Amid Tech Bloodbath, Nvidia Sinks"
+#:
+#: Different companies, different stories - silently hidden. Short templated
+#: headlines ("Why Did X Stock Fall?", "A $N Billion Fund Just Bought These 3
+#: Stocks") share enough structure to collide once the window is this wide, and
+#: the inflated duplicate rate that follows looks like dedup working well.
+#:
+#: 9 keeps the whole 0-9 band the original corpus measured as genuine
+#: syndication and excludes every observed false merge.
+#:
+#: Tighten freely; widen only with evidence. A false merge hides a real article,
+#: which is worse than showing a near-duplicate twice. Re-measure on live titles
+#: rather than on the fixture, because the fixture has no templated headlines.
+#:
+#: **9 does not fix every case, and should not be read as if it does.** The
+#: "X vs. Y: Which Stock Is a Better Buy?" family still collides at 6 bits -
+#: "CME vs. Robinhood Markets" against "Robinhood Markets vs. Nu" shares every
+#: word but the operands. No title-only threshold separates those without losing
+#: genuine syndication, which lives in the same 0-9 band. Fixing that family
+#: needs a signal beyond the title: the linked ticker set, the publisher, or the
+#: body. Until then it is a known, bounded loss rather than a silent one.
+NEAR_DUPLICATE_BITS = 9
 
 #: A title shorter than this carries too little evidence to merge on - see
 #: `simhash`. Four is below any real headline and above the degenerate cases.
