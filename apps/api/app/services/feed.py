@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -118,18 +118,29 @@ def ingest_for_ticker(
         return result
 
     known = _recent_hashes(db, now)
+    # Every run re-fetches the whole backfill window, so most articles are ones
+    # we already hold. Looking each one up separately cost two or three round
+    # trips per article: ~2,000 articles at 270 ms to a managed database kept a
+    # single ingest running for over 20 minutes. Two set-based reads up front
+    # make an already-stored, already-linked article cost no round trip at all.
+    by_url = _existing_by_url(db, [canonical_url(raw.url) for raw in articles])
+    linked = _linked_item_ids(db, ticker, [item.id for item in by_url.values()])
     for raw in articles:
-        item, is_new = _upsert_article(db, source, raw, now, known)
+        item, is_new = _upsert_article(db, source, raw, now, known, by_url)
         if item is None:
             result.duplicates += 1
             continue
         if is_new:
             result.inserted += 1
             known.append((item.title_hash, item))
+            by_url[item.canonical_url] = item
         else:
             result.duplicates += 1
+        if item.id in linked:
+            continue
         if _link_ticker(db, item, ticker):
             result.linked += 1
+        linked.add(item.id)
 
     db.commit()
     return result
@@ -141,16 +152,18 @@ def _upsert_article(
     raw: RawArticle,
     now: datetime,
     known: list[tuple[int, FeedItem]],
+    by_url: dict[str, FeedItem],
 ) -> tuple[FeedItem | None, bool]:
     """Insert an article, or return the existing row it duplicates.
 
     Returns (item, is_new). A near-duplicate returns the article it matched, so
     the new ticker is still linked to the story we already have - the reader
-    sees one entry, and the signal counts the story once.
+    sees one entry, and the signal counts the story once. `by_url` is the
+    caller's prefetch of rows already stored under these canonical URLs.
     """
     url = canonical_url(raw.url)
 
-    existing = db.scalars(select(FeedItem).where(FeedItem.canonical_url == url)).first()
+    existing = by_url.get(url)
     if existing is not None:
         return existing, False
 
@@ -180,6 +193,28 @@ def _upsert_article(
         db.rollback()
         return db.scalars(select(FeedItem).where(FeedItem.canonical_url == url)).first(), False
     return item, True
+
+
+def _existing_by_url(db: Session, urls: list[str]) -> dict[str, FeedItem]:
+    """Stored articles for these canonical URLs, in one query."""
+    if not urls:
+        return {}
+    rows = db.scalars(select(FeedItem).where(FeedItem.canonical_url.in_(set(urls))))
+    return {item.canonical_url: item for item in rows}
+
+
+def _linked_item_ids(db: Session, ticker: Ticker, item_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    """Which of these articles are already linked to this company, in one query."""
+    if not item_ids:
+        return set()
+    return set(
+        db.scalars(
+            select(FeedItemTicker.feed_item_id).where(
+                FeedItemTicker.ticker_id == ticker.id,
+                FeedItemTicker.feed_item_id.in_(item_ids),
+            )
+        )
+    )
 
 
 def _link_ticker(db: Session, item: FeedItem, ticker: Ticker) -> bool:
@@ -226,11 +261,19 @@ def unscored(db: Session, limit: int, max_attempts: int) -> list[FeedItemTicker]
 
     Newest first because a fresh headline carries the most weight in the signal;
     if a backlog never fully drains, the part that matters is already done.
+
+    `item` is eager-loaded. `Ticker` is already `lazy="joined"` on the model, but
+    `item` was not, so scoring a batch of 40 fired 40 extra `SELECT ... WHERE id
+    = ?` round trips from inside the scoring loop. Against local Postgres that
+    cost nothing; against a managed database it is 40 network waits interleaved
+    with the LLM calls, and it was the lazy load - not the scoring query - that
+    surfaced the dropped connection described in `score_pending`.
     """
     return list(
         db.scalars(
             select(FeedItemTicker)
             .join(FeedItem)
+            .options(joinedload(FeedItemTicker.item))
             .where(
                 FeedItemTicker.scored_at.is_(None),
                 FeedItemTicker.failed_attempts < max_attempts,
@@ -248,7 +291,27 @@ def score_pending(
     limit: int | None = None,
     max_attempts: int | None = None,
 ) -> ScoreResult:
-    """Score a batch of article-company pairs. One LLM call each, then stored."""
+    """Score a batch of article-company pairs. One LLM call each, then stored.
+
+    **Committed per pair, deliberately.** The obvious shape - score the whole
+    batch, commit once at the end - keeps a transaction open across every LLM
+    call in the batch. A batch of 40 at a second or two each is a transaction
+    held open for a minute or more while the process sits waiting on a socket,
+    and a managed database ends it: Neon returned "server closed the connection
+    unexpectedly" on the first round of a catch-up run, every round, so the
+    backlog could never drain.
+
+    The cost of that failure is not a retry. The commit was at the end, so
+    forty LLM calls had already been **billed** and were then rolled back, and
+    the next attempt paid for the same forty again. A crash loop that spends
+    money and stores nothing is the worst available behaviour.
+
+    Committing each pair as it is scored bounds every transaction to one short
+    write, so a connection dropped mid-batch costs the single call in flight
+    rather than all of them, and progress survives. The price is one commit per
+    pair instead of per batch - real but small next to an LLM round trip, and
+    trivial next to paying twice for the same score.
+    """
     limit = limit if limit is not None else settings.news_score_batch
     max_attempts = max_attempts if max_attempts is not None else settings.news_max_score_attempts
     choices = category_choices(db)
@@ -275,6 +338,9 @@ def score_pending(
             link.last_error = str(exc)[:500]
             result.failed[item.title[:60]] = str(exc)
             result.skipped += 1
+            # Persisted now, or `failed_attempts` never climbs and a pair that
+            # always fails is retried - and paid for - forever.
+            db.commit()
             continue
 
         sentiment = assessment.sentiment
@@ -298,8 +364,8 @@ def score_pending(
             item.prompt_version = sentiment.prompt_version
 
         result.scored += 1
+        db.commit()
 
-    db.commit()
     return result
 
 
