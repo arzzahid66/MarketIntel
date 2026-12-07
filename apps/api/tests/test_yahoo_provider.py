@@ -107,7 +107,12 @@ def test_yahoo_empty_symbol() -> None:
 
 @pytest.mark.parametrize(
     ("status", "error"),
-    [(429, ProviderRateLimited), (403, ProviderAccessDenied), (404, SymbolNotFound), (500, ProviderError)],
+    [
+        (429, ProviderRateLimited),
+        (403, ProviderAccessDenied),
+        (404, SymbolNotFound),
+        (500, ProviderError),
+    ],
 )
 def test_yahoo_http_errors_map(status: int, error: type[Exception]) -> None:
     provider = yahoo(lambda r: httpx.Response(status, json={}))
@@ -116,7 +121,8 @@ def test_yahoo_http_errors_map(status: int, error: type[Exception]) -> None:
 
 
 def test_yahoo_chart_error_not_found_maps_to_symbol_not_found() -> None:
-    payload = {"chart": {"result": None, "error": {"code": "Not Found", "description": "No data found, symbol may be delisted"}}}
+    error = {"code": "Not Found", "description": "No data found, symbol may be delisted"}
+    payload = {"chart": {"result": None, "error": error}}
     provider = yahoo(lambda r: httpx.Response(200, json=payload))
     with pytest.raises(SymbolNotFound):
         provider.get_daily_bars("NOPE", date(2026, 9, 1), date(2026, 9, 11))

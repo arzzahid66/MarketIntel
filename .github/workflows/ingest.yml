@@ -48,12 +48,32 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
           cache: pip
+
+      # Without this, a missing secret surfaces as "Could not parse SQLAlchemy
+      # URL" deep in a traceback - which is how every run from #20 to #43
+      # failed while the repository had no secrets at all.
+      - name: Check required secrets
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+        run: |
+          missing=""
+          for name in DATABASE_URL REDIS_URL FINNHUB_API_KEY OPENAI_API_KEY JWT_SECRET; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing - add them under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
 
       - name: Install
         run: pip install -e "./apps/api" -e "./apps/worker"

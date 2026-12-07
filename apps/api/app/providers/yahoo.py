@@ -110,9 +110,7 @@ class YahooFinanceProvider:
         symbol = symbol.strip().upper()
         period1 = int(datetime.combine(start, time.min, tzinfo=UTC).timestamp())
         # period2 is exclusive-ish in practice; ask for a day more and filter.
-        period2 = int(
-            datetime.combine(end + timedelta(days=1), time.min, tzinfo=UTC).timestamp()
-        )
+        period2 = int(datetime.combine(end + timedelta(days=1), time.min, tzinfo=UTC).timestamp())
         result = self._get_chart(
             symbol,
             {
@@ -175,7 +173,7 @@ class YahooFinanceProvider:
         if price is None:
             # Fall back to the last close in the series.
             indicators = result.get("indicators") or {}
-            closes = ((indicators.get("quote") or [{}])[0].get("close") or [])
+            closes = (indicators.get("quote") or [{}])[0].get("close") or []
             closes = [c for c in closes if c is not None]
             price = closes[-1] if closes else None
         if not price:
