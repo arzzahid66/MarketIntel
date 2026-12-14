@@ -17,13 +17,15 @@
  * rather than teaching them the rule.
  */
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { Alert } from "@/components/ui/Alert";
 import { formatExchangeTime } from "@/lib/market";
 import type { ChatHistory, ChatMessage } from "@/lib/types";
 
 const MAX_LENGTH = 2000;
+/** How often an open room re-reads its history to show other people's posts. */
+export const POLL_INTERVAL_MS = 15_000;
 
 /** The message for a refused post, from the API's own error body. */
 export function refusalMessage(status: number, detail: unknown): string {
@@ -76,9 +78,27 @@ export function ChatRoomView({ initial }: { initial: ChatHistory }) {
       const response = await fetch(`/api/chat/${slug}`, { cache: "no-store" });
       if (response.ok) setHistory((await response.json()) as ChatHistory);
     } catch {
-      // Keep what is on screen; the next post or reload will catch up.
+      // Keep what is on screen; the next poll, post or reload will catch up.
     }
   }, []);
+
+  // Other people's messages arrive by polling, not SSE: the web app is served
+  // from serverless functions that cut a long-lived stream after seconds, so a
+  // poll is the transport that actually survives hosting. It pauses while the
+  // tab is hidden - a forgotten tab should not spend function invocations - and
+  // catches up the moment the reader comes back.
+  const slug = history.room.slug;
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === "visible") void refresh(slug);
+    };
+    const timer = window.setInterval(tick, POLL_INTERVAL_MS);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [refresh, slug]);
 
   const send = useCallback(
     async (event: React.FormEvent) => {

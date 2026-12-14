@@ -101,6 +101,16 @@ class Settings(BaseSettings):
     news_embed_batch: int = 64
     news_embed_interval_seconds: int = 180
 
+    # --- Social feed ---
+    # none -> no social posts (the default). stocktwits -> StockTwits streams,
+    # which Cloudflare currently refuses to server clients without authorised
+    # access - see sources/stocktwits.py before switching it on.
+    social_source: Literal["none", "fake", "stocktwits"] = "none"
+    social_ingest_interval_seconds: int = 900
+    #: Unauthenticated StockTwits allows 200 requests an hour per IP; 3 a minute
+    #: stays under it with room for a second process on the same address.
+    stocktwits_calls_per_minute: int = 3
+
     # --- Extended markets (Phase 5) ---
     # auto -> Finnhub earnings calendar when FINNHUB_API_KEY is set, else simulated.
     # Earnings, not macro: Finnhub's free tier returns 403 on /calendar/economic
@@ -160,6 +170,8 @@ class Settings(BaseSettings):
             problems.append("LLM_PROVIDER=fake would score news with a keyword stub")
         if self.news_source == "fake":
             problems.append("NEWS_SOURCE=fake would show invented headlines to customers")
+        if self.social_source == "fake":
+            problems.append("SOCIAL_SOURCE=fake would show invented posts to customers")
         if self.calendar_source == "fake":
             problems.append("CALENDAR_SOURCE=fake would show invented earnings dates")
         if problems:

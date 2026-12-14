@@ -37,7 +37,10 @@ from app.models.ticker import Ticker
 log = get_logger("services.analyst")
 
 #: Bump on any wording change to SYSTEM_PROMPT. Stored with every answer.
-PROMPT_VERSION = 1
+#: v2 (2026-12-14): cite an article only for what it says, no uncited wrap-up.
+#: A live v1 answer cited a price-target story for a governance sentence and
+#: closed on "these developments collectively indicate..." - neither sourced.
+PROMPT_VERSION = 2
 
 #: How many articles the model is shown. Enough for a rounded answer, few enough
 #: that the prompt stays cheap and the model cannot drown the relevant one.
@@ -59,6 +62,12 @@ plainly and stop. Never fill a gap from memory, and never invent a figure, date,
 company or event.
 - Cite with the article's number in square brackets, like [2], immediately after \
 each claim that comes from it. Every factual sentence needs a citation.
+- Cite an article only for what that article itself says. Before attaching [n] to \
+a sentence, check that article [n] supports that exact sentence. Do not pile \
+several numbers onto one sentence because the articles share a topic; if two \
+articles say different things, write two claims, each with its own citation.
+- Do not end with a summary, conclusion or interpretation that no article states, \
+such as what the news "collectively indicates". Stop when the cited facts stop.
 - Never recommend buying, selling or holding anything, and never say what you \
 would do. Describe what the articles report and what it bears on. If asked for a \
 recommendation, explain that you report what the news says and cannot give \

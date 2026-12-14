@@ -39,6 +39,9 @@ class FeedItemOut(BaseModel):
     fetched_at: datetime
     category: FeedCategoryOut | None
     tickers: list[FeedTickerOut]
+    #: A post from a social source: display-only, never scored. The UI labels
+    #: it as someone's post, not as news.
+    is_social: bool = False
 
 
 class FeedOut(BaseModel):

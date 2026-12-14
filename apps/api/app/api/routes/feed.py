@@ -7,7 +7,7 @@ make the feed staler but never a page slower.
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
 
@@ -16,6 +16,7 @@ from app.core.clock import Clock, get_clock
 from app.models.feed import FeedItem
 from app.schemas.feed import FeedCategoryOut, FeedItemOut, FeedOut, FeedTickerOut
 from app.services import feed as feed_service
+from app.sources.base import SOCIAL_SOURCES
 
 router = APIRouter(prefix="/feed", tags=["feed"])
 
@@ -52,6 +53,7 @@ def _item(item: FeedItem) -> FeedItemOut:
             # Sorted strongest-first: the reader cares which company this moves most.
             for link in sorted(scored, key=lambda link: -abs(link.sentiment or 0.0))
         ],
+        is_social=item.source in SOCIAL_SOURCES,
     )
 
 
@@ -62,8 +64,11 @@ def get_feed(
     limit: Annotated[int, Query(ge=1, le=MAX_ITEMS)] = 30,
     category: str | None = None,
     symbol: str | None = None,
+    kind: Literal["news", "social"] = "news",
 ) -> FeedOut:
-    items = feed_service.recent_items(db, limit=limit, category_key=category, symbol=symbol)
+    items = feed_service.recent_items(
+        db, limit=limit, category_key=category, symbol=symbol, social=kind == "social"
+    )
     return FeedOut(
         server_time=clock(),
         categories=[FeedCategoryOut(key=c.key, label=c.label) for c in feed_service.categories(db)],

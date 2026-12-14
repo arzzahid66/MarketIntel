@@ -41,6 +41,11 @@ os.environ["TWELVEDATA_API_KEY"] = ""
 # out on the invoice, not in CI.
 os.environ["LLM_PROVIDER"] = "fake"
 os.environ["OPENAI_API_KEY"] = ""
+# Every source pinned to its stub, so no test can reach a real feed - including
+# StockTwits, which needs no key and so has no missing key to stop it.
+os.environ["NEWS_SOURCE"] = "fake"
+os.environ["CALENDAR_SOURCE"] = "fake"
+os.environ["SOCIAL_SOURCE"] = "fake"
 
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, text  # noqa: E402

@@ -143,9 +143,7 @@ def test_the_wider_universe_is_quoted_but_never_scored_for_signals() -> None:
     jobs["compute_signals"].func()
 
     with SessionLocal() as db:
-        big7_ids = set(
-            db.scalars(select(Ticker.id).where(Ticker.is_big7.is_(True))).all()
-        )
+        big7_ids = set(db.scalars(select(Ticker.id).where(Ticker.is_big7.is_(True))).all())
         signalled = set(db.scalars(select(SignalSnapshot.ticker_id)).all())
         barred = set(db.scalars(select(PriceBar.ticker_id)).all())
 
@@ -204,3 +202,56 @@ def test_the_earnings_calendar_is_upserted_so_an_actual_can_land_later() -> None
             )
         ).one()
         assert refreshed.eps_estimate != -99.0, "a re-run must overwrite a stale estimate"
+
+
+def test_social_posts_are_ingested_but_never_scored() -> None:
+    """The display-only rule, end to end through the scheduler's own jobs.
+
+    `score_news` runs straight after `ingest_social` in a real pass; if social
+    posts ever reached it, every busy ticker's chatter would cost an LLM call
+    and could move the signal.
+    """
+    from app.models.feed import FeedItem, FeedItemTicker
+    from app.sources.base import SOCIAL_SOURCES
+    from app.sources.fake_social import FakeSocialSource
+
+    now = MONDAY_NOON_ET
+    jobs = {
+        job.id: job
+        for job in make_jobs(
+            lambda: FakeProvider(fixed_clock(now)),
+            fixed_clock(now),
+            social_source_factory=FakeSocialSource,
+        )
+    }
+    jobs["ingest_social"].func()
+    jobs["score_news"].func()
+
+    with SessionLocal() as db:
+        posts = db.scalars(select(FeedItem).where(FeedItem.source.in_(SOCIAL_SOURCES))).all()
+        scored = db.scalar(
+            select(func.count(FeedItemTicker.id))
+            .join(FeedItem)
+            .where(FeedItem.source.in_(SOCIAL_SOURCES), FeedItemTicker.scored_at.is_not(None))
+        )
+    # Fewer than 3 x 7 rows: the stub's posts differ only by symbol, and title
+    # dedup merges them exactly as it merges a syndicated wire story.
+    assert posts
+    assert scored == 0
+
+
+def test_social_ingest_switched_off_is_a_no_op() -> None:
+    now = MONDAY_NOON_ET
+    jobs = {
+        job.id: job
+        for job in make_jobs(
+            lambda: FakeProvider(fixed_clock(now)),
+            fixed_clock(now),
+            social_source_factory=lambda: None,
+        )
+    }
+    from app.models.feed import FeedItem
+
+    before = count(FeedItem)
+    jobs["ingest_social"].func()
+    assert count(FeedItem) == before

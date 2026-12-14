@@ -94,3 +94,17 @@ def test_naive_datetimes_are_rejected() -> None:
 def test_holiday_calendar_covers_the_launch_years() -> None:
     assert calendar_covers(2026)
     assert calendar_covers(2027)
+    assert calendar_covers(2028)
+
+
+def test_2028_has_no_new_years_holiday_because_it_falls_on_a_saturday() -> None:
+    """NYSE does not move a Saturday New Year's Day to the Friday before: the
+    last session of 2027 is a full one. The easy wrong fix is to add Dec 31."""
+    from datetime import date
+
+    from app.services.market_hours import EARLY_CLOSES, HOLIDAYS, is_trading_day
+
+    assert is_trading_day(date(2027, 12, 31))
+    assert date(2027, 12, 31) not in EARLY_CLOSES
+    assert date(2028, 7, 3) in EARLY_CLOSES
+    assert HOLIDAYS[date(2028, 4, 14)] == "Good Friday"

@@ -35,6 +35,7 @@ from app.sources import (
     NewsSource,
     get_calendar_source,
     get_news_source,
+    get_social_source,
 )
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -135,6 +136,10 @@ def _news_source() -> NewsSource:
     return get_news_source()
 
 
+def _social_source() -> NewsSource | None:
+    return get_social_source()
+
+
 def _llm() -> LLMClient:
     return get_llm_client()
 
@@ -149,6 +154,7 @@ def make_jobs(
     news_source_factory: Callable[[], NewsSource] = _news_source,
     llm_factory: Callable[[], LLMClient] = _llm,
     calendar_factory: Callable[[], EarningsCalendarSource] = _calendar,
+    social_source_factory: Callable[[], NewsSource | None] = _social_source,
 ) -> tuple[Job, ...]:
     """Builds the registry. Tests pass a fake provider and a fixed clock."""
 
@@ -289,6 +295,29 @@ def make_jobs(
                 failed=result.failed or None,
             )
 
+    def ingest_social() -> None:
+        """Fetch social posts for the Big 7. Display-only: nothing downstream
+        scores, embeds or counts them, so this job never costs an LLM call."""
+        source = social_source_factory()
+        if source is None:
+            mark_fresh("ingest_social")
+            return
+        now = clock()
+        with SessionLocal() as db:
+            # One day back: a post's relevance is measured in hours, and the
+            # stream only returns its latest 30 messages anyway.
+            result = feed_service.ingest_news(db, source, md.big7_tickers(db), now, backfill_days=1)
+        mark_fresh("ingest_social")
+        if result.seen or result.failed:
+            log.info(
+                "social_ingested",
+                source=source.name,
+                inserted=result.inserted,
+                duplicates=result.duplicates,
+                linked=result.linked,
+                failed=result.failed or None,
+            )
+
     def embed_news() -> None:
         """Embed scored articles so the AI analyst can retrieve them.
 
@@ -367,6 +396,12 @@ def make_jobs(
             "Company news, deduplicated (no LLM calls)",
         ),
         Job(
+            "ingest_social",
+            ingest_social,
+            settings.social_ingest_interval_seconds,
+            "Social posts (StockTwits), display-only - never scored",
+        ),
+        Job(
             "score_news",
             score_news,
             settings.news_score_interval_seconds,
@@ -402,6 +437,7 @@ STARTUP_ORDER: tuple[str, ...] = (
     # News before signals: the signal's news term reads what scoring has
     # written, so running it first means the first snapshot already carries it.
     "ingest_news",
+    "ingest_social",
     "score_news",
     "embed_news",
     "compute_signals",

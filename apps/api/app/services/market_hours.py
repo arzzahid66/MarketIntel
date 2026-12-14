@@ -48,6 +48,18 @@ HOLIDAYS: dict[date, str] = {
     date(2027, 9, 6): "Labor Day",
     date(2027, 11, 25): "Thanksgiving Day",
     date(2027, 12, 24): "Christmas Day (observed)",
+    # 2028 - from nyse.com/markets/hours-calendars, read 2026-12-14. There is no
+    # New Year's holiday: Jan 1 is a Saturday and NYSE does not observe it on
+    # the Friday before, so Dec 31, 2027 is a normal session.
+    date(2028, 1, 17): "Martin Luther King Jr. Day",
+    date(2028, 2, 21): "Washington's Birthday",
+    date(2028, 4, 14): "Good Friday",
+    date(2028, 5, 29): "Memorial Day",
+    date(2028, 6, 19): "Juneteenth",
+    date(2028, 7, 4): "Independence Day",
+    date(2028, 9, 4): "Labor Day",
+    date(2028, 11, 23): "Thanksgiving Day",
+    date(2028, 12, 25): "Christmas Day",
 }
 
 #: Sessions that close at 13:00 ET.
@@ -56,6 +68,8 @@ EARLY_CLOSES: frozenset[date] = frozenset(
         date(2026, 11, 27),
         date(2026, 12, 24),
         date(2027, 11, 26),
+        date(2028, 7, 3),
+        date(2028, 11, 24),
     }
 )
 

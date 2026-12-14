@@ -126,6 +126,15 @@ class TestPrompt:
     def test_it_requires_a_citation_on_every_factual_claim(self) -> None:
         assert "Every factual sentence needs a citation" in analyst_service.SYSTEM_PROMPT
 
+    def test_it_forbids_citing_an_article_for_what_it_does_not_say(self) -> None:
+        """A topical neighbour is not a source. Seen live on prompt v1."""
+        assert "Cite an article only for what that article itself says" in (
+            analyst_service.SYSTEM_PROMPT
+        )
+
+    def test_it_forbids_an_uncited_wrap_up(self) -> None:
+        assert "Do not end with a summary" in analyst_service.SYSTEM_PROMPT
+
     def test_the_context_numbering_matches_the_citations(self, db: Session) -> None:
         """The model cites [3]; [3] must resolve to the third article shown."""
         stock_the_feed(db, ["Nvidia news one", "Nvidia news two", "Nvidia news three"])

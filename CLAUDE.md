@@ -21,7 +21,9 @@ A subscription market-intelligence web app with four surfaces:
 
 Delivery is 5 phases, each ending in a deployed, demoable increment.
 **Phases 1-5 are built** (Phase 5 partially - extended markets and theming are
-done; Stripe, legal pages and the soak are not). See §8 for status and what each phase
+done; Stripe, a lawyer's review of the legal pages, live social sources and the soak
+are not). Live on Vercel: web `marketintel-web-xi.vercel.app`, API project
+`marketintel`, worker = the GitHub Actions `Scheduled ingest` cron. See §8 for status and what each phase
 still owes, and §9 for what remains before any of them can be called done.
 
 ---
@@ -95,6 +97,7 @@ Two dependency roots, one each per language:
 | `app/llm/` | `LLMClient` interface + OpenAI and a deterministic stub; the registry picks from config. Same shape as `providers/`. |
 | `app/services/news_sentiment.py` | The prompt, reply validation and 7-day aggregation that fill the signal's `news_sentiment_7d` term. |
 | `app/sources/` | `NewsSource` interface; Finnhub company news and a stub. Same shape as `providers/`. |
+| `app/sources/stocktwits.py` | Social source, **off by default** (`SOCIAL_SOURCE=none`) - Cloudflare refuses server clients. Says why. |
 | `app/services/dedup.py` | Canonical URL + title simhash. `NEAR_DUPLICATE_BITS` is measured, not guessed. |
 | `app/services/feed.py` | Feed ingest, dedup, batched scoring, and the per-ticker sentiment the signal reads. |
 | `app/api/routes/feed.py` | `GET /feed`, filtered by category or symbol. Free for everyone. |
@@ -209,7 +212,9 @@ The rest have working defaults and are worth knowing: `REDIS_URL`,
 `LLM_CALLS_PER_MINUTE`, `QUOTE_INGEST_INTERVAL_SECONDS`,
 `SIGNAL_INTERVAL_SECONDS`, `BARS_BACKFILL_SESSIONS`, `NEWS_SOURCE`,
 `NEWS_INGEST_INTERVAL_SECONDS`, `NEWS_SCORE_INTERVAL_SECONDS`, `NEWS_SCORE_BATCH`,
-`NEWS_EMBED_BATCH`, `NEWS_EMBED_INTERVAL_SECONDS`, `CALENDAR_SOURCE`,
+`NEWS_EMBED_BATCH`, `NEWS_EMBED_INTERVAL_SECONDS`, `SOCIAL_SOURCE` (`none` | `fake` |
+`stocktwits`, default `none`), `SOCIAL_INGEST_INTERVAL_SECONDS`,
+`STOCKTWITS_CALLS_PER_MINUTE`, `CALENDAR_SOURCE`,
 `CALENDAR_INGEST_INTERVAL_SECONDS`, `CALENDAR_LOOKBACK_DAYS`,
 `CALENDAR_HORIZON_DAYS`, `UNIVERSE_QUOTE_INTERVAL_SECONDS`, `CORS_ORIGINS`,
 `SENTRY_DSN`. The web app reads `NEXT_PUBLIC_API_URL`.
@@ -221,16 +226,17 @@ simulate" - which is why a missing key degrades rather than crashes, and why
 ### Tests
 
 ```bash
-cd apps/api    && ../../.venv/Scripts/python.exe -m pytest      # 286 tests
-cd apps/worker && ../../.venv/Scripts/python.exe -m pytest      # 15 tests
+cd apps/api    && ../../.venv/Scripts/python.exe -m pytest      # 318 tests
+cd apps/worker && ../../.venv/Scripts/python.exe -m pytest      # 17 tests
 npm run test:web && npm run typecheck:web && npm run lint:web && npm run build:web   # 47 tests
 ```
 
 Python tests need Docker Postgres **and** Redis running. They use a separate `mip_test`
 database and Redis logical db 15, and force `MARKET_DATA_PROVIDER=fake`,
-`LLM_PROVIDER=fake`, `NEWS_SOURCE=fake` and `CALENDAR_SOURCE=fake` with empty provider
+`LLM_PROVIDER=fake`, `NEWS_SOURCE=fake`, `CALENDAR_SOURCE=fake` and `SOCIAL_SOURCE=fake` with empty provider
 keys - so they never touch dev data, never read a real key out of `.env`, and never make
-a network call. **Both conftests must set all of them.** The worker suite set only the
+a network call. **Both conftests must set all of them.** (Until 2026-12-14 the API
+conftest set none of the three source pins; it now sets all of them.) The worker suite set only the
 market-data ones until 2026-10-26, so `score_news` and `embed_news` ran against the live
 OpenAI API on every pass and billed for it; the tell was `model=gpt-4.1-mini` in the test
 output, and the fix cut the suite from 65 s to 11 s.
@@ -309,7 +315,8 @@ provider is scaffolding, not a product.
 - **Jobs decide for themselves whether there is work** (`quotes_needed`, `signals_needed`,
   bars already up to date), so they run on plain intervals and restarts or duplicate runs
   are harmless. No cron-at-16:15 schedules.
-- **Holidays are data** in `market_hours.py` and only cover 2026-2027. Add each new year's
+- **Holidays are data** in `market_hours.py` and cover 2026-2028 (2028 read from nyse.com on
+  2026-12-14; note it has **no** New Year's holiday). Add each new year's
   NYSE calendar when it is published.
 
 ### Feed conventions (Phase 3)
@@ -329,6 +336,13 @@ provider is scaffolding, not a product.
   `MIN_TOKENS` words, and 0 never merges.
 - **Categories are rows, and the `description` is the classifier's definition.** Tune
   accuracy by editing a row, not by changing code.
+- **Social posts are display-only.** Rows whose `source` is in `SOCIAL_SOURCES`
+  (`sources/base.py`) are shown under `GET /feed?kind=social` and reach nothing
+  else: never scored (cost, and they would starve the newest-first scoring queue),
+  never embedded for the analyst, never counted in the signal (rule 5), and never
+  deduplicated against news - a headline pasted into a post must not swallow the
+  article that arrives after it. `feed_stats()["unscored"]` excludes them. The
+  default feed (`kind=news`) is unchanged. `tests/test_social.py` holds all of this.
 - **A source's `summary` is not guaranteed to describe its own headline.** One Finnhub
   row on 2026-10-26 paired "Nvidia Has $62 Billion in Cash and a Lower P/E. Is It a Buy?"
   with a summary about Nvidia acquiring Reflection AI, and the redirect confirmed the URL
@@ -346,6 +360,11 @@ provider is scaffolding, not a product.
   knowledge, no price predictions, no buy/sell/hold. An empty retrieval returns
   `NO_CONTEXT_ANSWER` rather than a plausible guess - a confident invented answer about a
   real company's finances is the worst thing this product could emit.
+- **Cite an article only for what it says** (analyst `PROMPT_VERSION = 2`, 2026-12-14).
+  A live v1 answer stacked `[1][3][5]` on one sentence where [5] was a price-target
+  story, and closed on an uncited "these developments collectively indicate...". v2
+  forbids both; an A/B on the live feed moved the Citi story into its own cited
+  sentence and dropped the wrap-up.
 - **Only cited articles are returned to the reader.** Listing sources the answer never
   used overstates its grounding.
 - **Quotas are counted from rows, per request.** `ai_messages` in Postgres, never Redis: a
@@ -475,7 +494,7 @@ The plan is blunt that this is what kills projects like this.
 | Company news | Finnhub company-news + publisher RSS | $0 | Rate limits; some feeds headline-only |
 | Earnings calendar | Finnhub `/calendar/earnings` | $0 | Caps at 1,500 rows and truncates the near end - must be chunked |
 | Economic (macro) calendar | **None yet.** Finnhub 403s; needs FMP / Trading Economics / an embed | $0 → ~$20/mo | Widget needs attribution; it is an iframe |
-| Social | Reddit + StockTwits first; X API Basic later | $0 → $200/mo | **Scraping X without the API violates their ToS** |
+| Social | **None live.** StockTwits and Reddit both refuse unauthenticated server clients (measured 2026-12-14); X API Basic later | $0 → $200/mo | **Scraping X without the API violates their ToS.** Do not evade StockTwits' Cloudflare check (TLS fingerprinting) - get partner access. Reddit's Data API needs an agreement for commercial use |
 | Sector heatmap | Build our own treemap (done - `lib/treemap.ts`) | $0 | **Do not embed or copy Finviz's map — their IP** |
 
 **Three questions the client must answer in writing** (still open):
@@ -494,9 +513,10 @@ A fourth, added in Phase 5: **does the client want a macro calendar enough to pa
 feed?** The surface currently ships earnings dates and says plainly that it is not macro.
 
 **Legal floor:** persistent "not financial advice" line (done); ToS, Privacy Policy and
-cookie consent are Phase 5 **blockers**, not extras. Placeholder pages exist at
-`/legal/terms` and `/legal/privacy` and say plainly that they are undrafted — do not
-replace them with invented legal text.
+cookie consent are Phase 5 **blockers**, not extras. `/legal/terms` and `/legal/privacy`
+now carry full draft text ("Last updated: November 2026") and a cookie consent banner
+exists (`components/shell/CookieConsent.tsx`). **The text has not been reviewed by a
+lawyer** and the pages do not say so; that review is still a launch blocker.
 
 ---
 
@@ -555,8 +575,10 @@ contributions. Band thresholds exist in `band_for_score()` (Python) and `bandFor
   `require_feature` returning 402, design system and shell, CI, structured logging,
   Sentry wiring (`POST /health/boom` is the drill).
 - **Still open:** Sentry not yet confirmed against a live project (needs a DSN);
-  `PLAN_MATRIX` prices ($19 / $49) are invented; `gated_demo.py` is to be deleted in
-  Phase 5. **`mypy` now gates CI** - it was advisory until the last four errors were
+  `PLAN_MATRIX` prices ($19 / $49) are invented. `gated_demo.py` was kept on purpose
+  (nine entitlement tests, including the rule-2 downgrade guard, need a gated route
+  with no product behaviour) and is routed **only** when `ENVIRONMENT` is
+  `development` or `test` - see `app/api/router.py`. **`mypy` now gates CI** - it was advisory until the last four errors were
   fixed; keep it clean rather than re-adding `continue-on-error`.
 
 ### Phase 2 - Market data engine + homepage dashboard: complete (verified on simulated data)
@@ -657,7 +679,8 @@ Measured on the live Finnhub feed, 2026-10-19:
 - **Scoring lags ingest after any gap.** Scoring does 20 per 2 min (600/hr) and embedding
   64 per 3 min; one catch-up ingest on 2026-10-26 added 1,219 articles in a single run and
   left 2,514 unscored. Watch `feed_stats()` - a growing `unscored` count is the signal.
-- Social sources (Reddit, StockTwits) - see §9.
+- Social sources: the display-only pipeline is built and tested, but no source is
+  live - see §6 and §9.
 
 ### Phase 4 - AI analyst + chatrooms: built, needs a moderator before launch
 
@@ -690,7 +713,8 @@ screen, with the author told plainly rather than shadow-banned.
   the same call with different `max_tokens` took 1.19 s, so it is round-trip variance, not
   generation. Before launch, measure from the deployment region; if it persists, stream
   the answer rather than making the reader wait for all of it.
-- Chat has no live updates - the room refreshes after you post, not when someone else
+- ~~Chat has no live updates~~ **done 2026-12-14 by polling** (`POLL_INTERVAL_MS`, 15 s,
+  paused while the tab is hidden) - SSE is cut by serverless hosting. Was: the room refreshes after you post, not when someone else
   does. SSE like `/market/stream` is the obvious fix.
 
 ### Phase 5 - Extended markets + theming: built; Stripe and legal still open
@@ -719,9 +743,10 @@ breakdown, both themes legible, and zero console errors.
 
 - **Stripe, and the invented `$19`/`$49` prices.** Nothing takes payment yet, so the
   paywall is enforced but not monetised.
-- **ToS, Privacy and cookie consent** remain Phase 5 **blockers** (§6). The theme cookie
-  is strictly necessary and carries no authority, but the consent banner is undrafted.
-- **`gated_demo.py` is still present** and still routed. It was to be deleted in Phase 5;
+- **Lawyer review of ToS and Privacy** remains a Phase 5 **blocker** (§6). Draft text and
+  a consent banner exist; nobody qualified has signed them off.
+- ~~`gated_demo.py` is still present and still routed~~ resolved: kept for the tests, routed
+  only in development and test (see Phase 1 above). Original note: it was to be deleted in Phase 5;
   `/markets` no longer depends on it.
 - **A macro economic calendar** needs a paid source (§6) - earnings is what the free tier
   serves.
@@ -738,9 +763,14 @@ classifications and tune by editing `feed_categories.description` rows. Watch
 `feed_stats()` - a growing `unscored` count means scoring cannot keep up with
 `news_ingest_interval_seconds`.
 
-**2. Social sources.** Reddit and StockTwits implement the same `NewsSource` Protocol
-(`app/sources/base.py`) and register as worker jobs. Respect `robots.txt`, send a real
-User-Agent, back off on 429, and give each source its own `TokenBucket`. X stays out until
+**2. Social sources.** The pipeline is built (2026-12-14): `StockTwitsSource`, a
+`simulated-social` stub, the `ingest_social` worker job with its own `TokenBucket`, the
+display-only rule in `services/feed.py`, and `GET /feed?kind=social`. What is missing is
+**access**, and it is a client decision, not code: StockTwits' API answers curl but
+Cloudflare-challenges every Python client (403, `cf-mitigated: challenge`), and Reddit
+refuses unauthenticated reads and needs a commercial agreement. Once one is authorised,
+add its credential to the source, set `SOCIAL_SOURCE`, and add a "Social" tab to the feed
+panel (the API already serves it; the UI deliberately has no empty tab). X stays out until
 funded - see §6.
 
 **Why the scorer looks the way it does.** The client supplied an LLM prompt that emitted

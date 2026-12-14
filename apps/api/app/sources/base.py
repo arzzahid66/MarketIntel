@@ -14,6 +14,11 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Protocol, runtime_checkable
 
+#: Sources whose rows are social posts, not journalism. They are shown in the
+#: feed and nowhere else: never LLM-scored, never embedded for the analyst, never
+#: counted in the signal. Keyed on `FeedItem.source`, so no column is needed.
+SOCIAL_SOURCES: frozenset[str] = frozenset({"stocktwits", "simulated-social"})
+
 
 class SourceError(Exception):
     """Any failure fetching from a source. Callers log and continue."""

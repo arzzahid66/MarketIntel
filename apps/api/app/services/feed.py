@@ -13,6 +13,9 @@ advisory:
     stored. Nothing re-scores on read, so cost tracks news volume, not traffic.
   * Scoring is batched (`news_score_batch`) and failures are counted, so one
     unparseable article cannot be retried forever.
+  * Social posts (`SOCIAL_SOURCES`) are stored and shown, and that is all: they
+    are never scored, embedded or counted in the signal. See
+    `sources/stocktwits.py` for why.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, joinedload
 
@@ -37,7 +40,7 @@ from app.services.dedup import (
     is_near_duplicate,
     simhash,
 )
-from app.sources.base import NewsSource, RawArticle, SourceError
+from app.sources.base import SOCIAL_SOURCES, NewsSource, RawArticle, SourceError
 
 log = get_logger("services.feed")
 
@@ -91,10 +94,23 @@ def category_choices(db: Session) -> list[ns.CategoryChoice]:
 # ---------------------------------------------------------------------------
 
 
-def _recent_hashes(db: Session, now: datetime) -> list[tuple[int, FeedItem]]:
+def _is_social() -> ColumnElement[bool]:
+    """SQL predicate: this row came from a social source."""
+    return FeedItem.source.in_(SOCIAL_SOURCES)
+
+
+def _recent_hashes(db: Session, now: datetime, social: bool) -> list[tuple[int, FeedItem]]:
+    """Recent title fingerprints of the same kind of item only.
+
+    News and social posts are never deduplicated against each other. People
+    paste headlines into posts, and a news article arriving after such a post
+    would otherwise be merged *into* it - the article dropped, a display-only
+    post standing in for it, and the story never scored.
+    """
     since = now - DUPLICATE_WINDOW
+    kind = _is_social() if social else ~_is_social()
     rows = db.scalars(
-        select(FeedItem).where(FeedItem.published_at >= since).order_by(FeedItem.published_at)
+        select(FeedItem).where(FeedItem.published_at >= since, kind).order_by(FeedItem.published_at)
     )
     return [(item.title_hash, item) for item in rows]
 
@@ -117,7 +133,7 @@ def ingest_for_ticker(
         result.failed[ticker.symbol] = str(exc)
         return result
 
-    known = _recent_hashes(db, now)
+    known = _recent_hashes(db, now, social=source.name in SOCIAL_SOURCES)
     # Every run re-fetches the whole backfill window, so most articles are ones
     # we already hold. Looking each one up separately cost two or three round
     # trips per article: ~2,000 articles at 270 ms to a managed database kept a
@@ -277,6 +293,7 @@ def unscored(db: Session, limit: int, max_attempts: int) -> list[FeedItemTicker]
             .where(
                 FeedItemTicker.scored_at.is_(None),
                 FeedItemTicker.failed_attempts < max_attempts,
+                ~_is_social(),
             )
             .order_by(FeedItem.published_at.desc())
             .limit(limit)
@@ -403,7 +420,9 @@ def embed_pending(
             select(FeedItem)
             .where(
                 (FeedItem.embedding.is_(None))
-                | (FeedItem.embedding_model != client.embedding_model)
+                | (FeedItem.embedding_model != client.embedding_model),
+                # The analyst answers from journalism it can cite, not chatter.
+                ~_is_social(),
             )
             .order_by(FeedItem.published_at.desc())
             .limit(limit)
@@ -456,6 +475,7 @@ def sentiment_for_tickers(
             FeedItemTicker.ticker_id.in_(ticker_ids),
             FeedItemTicker.scored_at.is_not(None),
             FeedItem.published_at >= cutoff,
+            ~_is_social(),
         )
     ).all()
 
@@ -487,9 +507,19 @@ def recent_items(
     limit: int = 30,
     category_key: str | None = None,
     symbol: str | None = None,
+    social: bool = False,
 ) -> list[FeedItem]:
-    """The feed, newest first, optionally filtered."""
-    statement = select(FeedItem).order_by(FeedItem.published_at.desc()).limit(limit)
+    """The feed, newest first, optionally filtered.
+
+    News and social posts are separate lists: a busy stream of posts would
+    otherwise bury the headlines, and the two are read differently.
+    """
+    statement = (
+        select(FeedItem)
+        .where(_is_social() if social else ~_is_social())
+        .order_by(FeedItem.published_at.desc())
+        .limit(limit)
+    )
     if category_key:
         statement = statement.join(FeedCategory).where(FeedCategory.key == category_key)
     if symbol:
@@ -553,8 +583,13 @@ def feed_stats(db: Session, now: datetime) -> dict[str, int]:
             select(func.count(FeedItem.id)).where(FeedItem.fetched_at >= day_ago)
         )
         or 0,
+        # Social posts are never scored, so counting them here would make the
+        # soak's "is scoring keeping up?" number grow forever for no reason.
         "unscored": db.scalar(
-            select(func.count(FeedItemTicker.id)).where(FeedItemTicker.scored_at.is_(None))
+            select(func.count(FeedItemTicker.id))
+            .join(FeedItem)
+            .where(FeedItemTicker.scored_at.is_(None), ~_is_social())
         )
         or 0,
+        "social_items": db.scalar(select(func.count(FeedItem.id)).where(_is_social())) or 0,
     }

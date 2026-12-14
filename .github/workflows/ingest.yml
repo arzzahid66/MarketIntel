@@ -112,4 +112,7 @@ jobs:
           LLM_PROVIDER: openai
           NEWS_SOURCE: finnhub
           CALENDAR_SOURCE: finnhub
+          # Off until there is authorised access: StockTwits' Cloudflare refuses
+          # server clients (see apps/api/app/sources/stocktwits.py).
+          SOCIAL_SOURCE: none
         run: python -m worker.main --once

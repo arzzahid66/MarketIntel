@@ -38,8 +38,30 @@ def test_production_with_real_config_boots() -> None:
         finnhub_api_key="a-real-key",
         llm_provider="openai",
         openai_api_key="a-real-key",
+        # Stated, not defaulted: the test suite pins every source to its stub
+        # through the environment, and a production config names real ones.
+        news_source="finnhub",
+        calendar_source="finnhub",
+        social_source="stocktwits",
     )
     s.assert_production_safe()  # must not raise
+
+
+def test_production_refuses_invented_social_posts() -> None:
+    s = Settings(
+        environment="production",
+        jwt_secret="a-real-secret-from-the-platform-secret-store",
+        auth_provider="clerk",
+        database_url="postgresql+psycopg://u:p@ep-x.neon.tech/db",
+        finnhub_api_key="a-real-key",
+        llm_provider="openai",
+        openai_api_key="a-real-key",
+        news_source="finnhub",
+        calendar_source="finnhub",
+        social_source="fake",
+    )
+    with pytest.raises(RuntimeError, match="SOCIAL_SOURCE=fake"):
+        s.assert_production_safe()
 
 
 def test_production_refuses_a_stubbed_news_scorer() -> None:

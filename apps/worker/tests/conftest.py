@@ -25,6 +25,8 @@ os.environ["OPENAI_API_KEY"] = ""
 # Same reasoning for the earnings calendar: `auto` plus a key means a real call.
 os.environ["NEWS_SOURCE"] = "fake"
 os.environ["CALENDAR_SOURCE"] = "fake"
+# StockTwits needs no key, so nothing but this pin stops a test calling it.
+os.environ["SOCIAL_SOURCE"] = "fake"
 
 from app.core.redis import get_redis
 from app.db.seed import seed_all
